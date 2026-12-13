@@ -223,7 +223,8 @@ const char *overrideFor(const Config &config, std::string_view name) {
     if (name == "ro.product.model") {
         return mapValue(config, "MODEL");
     }
-    if (name == "ro.build.version.security_patch") {
+    if (name == "ro.build.version.security_patch" ||
+        name == "ro.vendor.build.security_patch") {
         return config.securityPatch.empty() ? nullptr : config.securityPatch.c_str();
     }
     if (name == "ro.board.first_api_level") return "32";
