@@ -3,7 +3,7 @@
 PATH=/data/adb/ap/bin:/data/adb/ksu/bin:/data/adb/magisk:/data/data/com.termux/files/usr/bin:$PATH
 MODDIR=/data/adb/modules/playintegrityfix
 
-REPOSITORY="KOWX712/PlayIntegrityFix"
+REPOSITORY="privacyguy123/PlayIntegrityFix"
 BRANCH="inject_s"
 AUTOPIF_PATH="$BRANCH/module/autopif.sh"
 GITHUB_CDN="https://fastly.jsdelivr.net/gh/$REPOSITORY"
@@ -25,7 +25,7 @@ fi
 # fetch script
 fetch_autopif() {
     if download "$1" "$TEMPDIR/temp_autopif.sh"; then
-        if ! grep -q "^#!/bin/sh" $TEMPDIR/temp_autopif.sh; then
+        if ! grep -q "^#!/bin/sh" $TEMPDIR/temp_autopif.sh || ! grep -qF -- "--beta" $TEMPDIR/temp_autopif.sh; then
             return 1
         fi
 

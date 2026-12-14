@@ -6,6 +6,12 @@ version=$(grep "^version=" $MODDIR/module.prop | sed 's/version=//g')
 
 . $MODDIR/common_func.sh
 
+CHANNEL=Canary
+if [ "$1" = "--beta" ]; then
+	CHANNEL=Beta
+	shift
+fi
+
 # lets try to use tmpfs for processing
 TEMPDIR="$MODDIR/temp" #fallback
 [ -w /sbin ] && TEMPDIR="/sbin/playintegrityfix"
@@ -54,22 +60,34 @@ get_model_product_list() {
 	exit 0
 }
 
-# Get latest Pixel Canary information
-download https://developer.android.com/about/versions PIXEL_VERSIONS_HTML
-LATEST_BETA=$(grep -B4 -A2 'data-icon="preview' PIXEL_VERSIONS_HTML | grep -o 'href="/about/versions/.*[0-9]"' | cut -d\" -f2)
-[ "$LATEST_BETA" ] || LATEST_BETA=$(grep -oE 'href="/about/versions/[0-9]{2}"' PIXEL_VERSIONS_HTML | cut -d\" -f2 | sort -ru | head -n1)
-download "https://developer.android.com$LATEST_BETA" PIXEL_LATEST_HTML
+if [ "$CHANNEL" = Beta ]; then
+	download https://developer.android.com/about/versions/17/qpr3/download-ota PIXEL_OTA_HTML
+	SRC=OTA
+else
+	# Get latest Pixel Canary information
+	download https://developer.android.com/about/versions PIXEL_VERSIONS_HTML
+	LATEST_BETA=$(grep -B4 -A2 'data-icon="preview' PIXEL_VERSIONS_HTML | grep -o 'href="/about/versions/.*[0-9]"' | cut -d\" -f2)
+	[ "$LATEST_BETA" ] || LATEST_BETA=$(grep -oE 'href="/about/versions/[0-9]{2}"' PIXEL_VERSIONS_HTML | cut -d\" -f2 | sort -ru | head -n1)
+	download "https://developer.android.com$LATEST_BETA" PIXEL_LATEST_HTML
 
-# Get FI and OTA information and use the longer device list
-FI_URL="https://developer.android.com$(grep -o 'href=".*download.*"' PIXEL_LATEST_HTML | cut -d\" -f2 | sort -ru | head -n1)"
-download "$FI_URL" PIXEL_FI_HTML
-OTA_URL="https://developer.android.com$(grep -o 'href=".*download-ota.*"' PIXEL_LATEST_HTML | cut -d\" -f2 | sort -ru | head -n1)"
-download "$OTA_URL" PIXEL_OTA_HTML
-SRC=FI; [ "$(grep 'tr id=' PIXEL_FI_HTML | sed 's;.*<tr id="\(.*\)">.*;\1;' | wc -w)" -lt "$(grep 'tr id=' PIXEL_OTA_HTML | sed 's;.*<tr id="\(.*\)">.*;\1;' | wc -w)" ] && SRC=OTA
+	# Get FI and OTA information and use the longer device list
+	FI_URL="https://developer.android.com$(grep -o 'href=".*download.*"' PIXEL_LATEST_HTML | cut -d\" -f2 | sort -ru | head -n1)"
+	download "$FI_URL" PIXEL_FI_HTML
+	OTA_URL="https://developer.android.com$(grep -o 'href=".*download-ota.*"' PIXEL_LATEST_HTML | cut -d\" -f2 | sort -ru | head -n1)"
+	download "$OTA_URL" PIXEL_OTA_HTML
+	SRC=FI; [ "$(grep 'tr id=' PIXEL_FI_HTML | sed 's;.*<tr id="\(.*\)">.*;\1;' | wc -w)" -lt "$(grep 'tr id=' PIXEL_OTA_HTML | sed 's;.*<tr id="\(.*\)">.*;\1;' | wc -w)" ] && SRC=OTA
+fi
 
 # Extract device information
 MODEL_LIST="$(grep -A1 'tr id=' PIXEL_${SRC}_HTML | grep 'td' | sed 's;.*<td>\(.*\)</td>.*;\1;')";
 PRODUCT_LIST="$(grep 'tr id=' PIXEL_${SRC}_HTML | sed 's;.*<tr id="\(.*\)">.*;\1_beta;')";
+
+if [ "$CHANNEL" = Beta ] && { [ -z "$MODEL_LIST" ] || [ -z "$PRODUCT_LIST" ] ||
+	[ "$(echo "$MODEL_LIST" | wc -l)" -ne "$(echo "$PRODUCT_LIST" | wc -l)" ]; }; then
+	echo "! Failed to get Beta device list"
+	rm -rf "$TEMPDIR"
+	exit 1
+fi
 
 # List available devices
 if [ "$1" = "--list" ] || [ "$1" = "-l" ]; then
@@ -77,39 +95,75 @@ if [ "$1" = "--list" ] || [ "$1" = "-l" ]; then
 fi
 
 # Select and configure device
-echo "- Selecting Pixel Canary device ..."
-if [ -z "$PRODUCT" ] || ! echo "$PRODUCT_LIST" | grep -q "$PRODUCT"; then
+echo "- Selecting Pixel $CHANNEL device ..."
+if [ "$CHANNEL" = Beta ] && [ -n "$PRODUCT" ]; then
+	index="$(echo "$PRODUCT_LIST" | grep -nFx -- "$PRODUCT" | cut -d: -f1)"
+	if [ -z "$index" ]; then
+		echo "! Device $PRODUCT unavailable in Beta"
+		rm -rf "$TEMPDIR"
+		exit 1
+	fi
+	MODEL="$(echo "$MODEL_LIST" | sed -n "${index}p")"
+elif [ -z "$PRODUCT" ] || ! echo "$PRODUCT_LIST" | grep -q "$PRODUCT"; then
 	set_random_beta
 fi
 echo "$MODEL ($PRODUCT)"
-
-# Get device fingerprint and security patch from Flash Tool and bulletins
 DEVICE="$(echo "$PRODUCT" | sed 's/_beta//')"
-download https://flash.android.com PIXEL_FLASH_HTML
-FLASH_KEY=$(grep -o '<body data-client-config=.*' PIXEL_FLASH_HTML | cut -d\; -f2 | cut -d\& -f1)
-if command -v curl > /dev/null 2>&1; then
-	curl --connect-timeout 10 -H "Referer: https://flash.android.com" -s "https://content-flashstation-pa.googleapis.com/v1/builds?product=$PRODUCT&key=$FLASH_KEY" > PIXEL_STATION_JSON || download_fail "https://flash.android.com"
+
+if [ "$CHANNEL" = Beta ]; then
+	# Get device fingerprint and security patch from OTA metadata
+	OTA_LINK="$(grep -oE 'https://dl\.google\.com/[^"[:space:]<>]+/ota/[^"[:space:]<>]+\.zip' PIXEL_OTA_HTML | grep -F "/${PRODUCT}-ota-" | sort -u)"
+	if [ -z "$OTA_LINK" ] || [ "$(echo "$OTA_LINK" | wc -l)" -ne 1 ]; then
+		echo "! Failed to get Beta OTA URL"
+		rm -rf "$TEMPDIR"
+		exit 1
+	fi
+
+	if command -v curl > /dev/null 2>&1; then
+		curl --connect-timeout 10 --max-time 30 -fsSL --range 0-65535 --max-filesize 65536 "$OTA_LINK" -o PIXEL_ZIP_PREFIX || download_fail "$OTA_LINK"
+	else
+		busybox wget -T 10 --header "Range: bytes=0-65535" -qO - "$OTA_LINK" | head -c 65536 > PIXEL_ZIP_PREFIX
+	fi
+	[ "$(head -c 2 PIXEL_ZIP_PREFIX)" = PK ] || download_fail "$OTA_LINK"
+	strings PIXEL_ZIP_PREFIX > PIXEL_ZIP_METADATA
+	FINGERPRINT="$(sed -n 's/^post-build=//p' PIXEL_ZIP_METADATA | tr '|' '\n' | grep -F "google/$PRODUCT/$DEVICE:" | sort -u)"
+	SECURITY_PATCH="$(sed -n -e 's/^post-security-patch-level=//p' -e 's/^security-patch-level=//p' PIXEL_ZIP_METADATA | sort -u)"
+
+	if [ "$(echo "$FINGERPRINT" | wc -l)" -ne 1 ] || [ "$(echo "$SECURITY_PATCH" | wc -l)" -ne 1 ] ||
+		! echo "$FINGERPRINT" | grep -Eq "^google/$PRODUCT/$DEVICE:[0-9]+(\.[0-9]+)*/[A-Za-z0-9._-]+/[0-9]+:user/release-keys$" ||
+		! echo "$SECURITY_PATCH" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+		echo "! Failed to get Beta pif.prop"
+		rm -rf "$TEMPDIR"
+		exit 1
+	fi
 else
-	busybox wget -T 10 --header "Referer: https://flash.android.com" -qO - "https://content-flashstation-pa.googleapis.com/v1/builds?product=$PRODUCT&key=$FLASH_KEY" > PIXEL_STATION_JSON || download_fail "https://flash.android.com"
-fi
-busybox tac PIXEL_STATION_JSON | busybox grep -m1 -A13 '"canary": true' > PIXEL_CANARY_JSON
-ID="$(grep 'releaseCandidateName' PIXEL_CANARY_JSON | cut -d\" -f4)"
-INCREMENTAL="$(grep 'buildId' PIXEL_CANARY_JSON | cut -d\" -f4)"
-FINGERPRINT="google/$PRODUCT/$DEVICE:CANARY/$ID/$INCREMENTAL:user/release-keys"
-download https://source.android.com/docs/security/bulletin/pixel PIXEL_SECBULL_HTML
-CANARY_ID="$(grep '"id"' PIXEL_CANARY_JSON | sed -e 's;.*canary-\(.*\)".*;\1;' -e 's;^\(.\{4\}\);\1-;')"
-SECURITY_PATCH="$(grep "<td>$CANARY_ID" PIXEL_SECBULL_HTML | sed 's;.*<td>\(.*\)</td>;\1;')"
+	# Get device fingerprint and security patch from Flash Tool and bulletins
+	download https://flash.android.com PIXEL_FLASH_HTML
+	FLASH_KEY=$(grep -o '<body data-client-config=.*' PIXEL_FLASH_HTML | cut -d\; -f2 | cut -d\& -f1)
+	if command -v curl > /dev/null 2>&1; then
+		curl --connect-timeout 10 -H "Referer: https://flash.android.com" -s "https://content-flashstation-pa.googleapis.com/v1/builds?product=$PRODUCT&key=$FLASH_KEY" > PIXEL_STATION_JSON || download_fail "https://flash.android.com"
+	else
+		busybox wget -T 10 --header "Referer: https://flash.android.com" -qO - "https://content-flashstation-pa.googleapis.com/v1/builds?product=$PRODUCT&key=$FLASH_KEY" > PIXEL_STATION_JSON || download_fail "https://flash.android.com"
+	fi
+	busybox tac PIXEL_STATION_JSON | busybox grep -m1 -A13 '"canary": true' > PIXEL_CANARY_JSON
+	ID="$(grep 'releaseCandidateName' PIXEL_CANARY_JSON | cut -d\" -f4)"
+	INCREMENTAL="$(grep 'buildId' PIXEL_CANARY_JSON | cut -d\" -f4)"
+	FINGERPRINT="google/$PRODUCT/$DEVICE:CANARY/$ID/$INCREMENTAL:user/release-keys"
+	download https://source.android.com/docs/security/bulletin/pixel PIXEL_SECBULL_HTML
+	CANARY_ID="$(grep '"id"' PIXEL_CANARY_JSON | sed -e 's;.*canary-\(.*\)".*;\1;' -e 's;^\(.\{4\}\);\1-;')"
+	SECURITY_PATCH="$(grep "<td>$CANARY_ID" PIXEL_SECBULL_HTML | sed 's;.*<td>\(.*\)</td>;\1;')"
 
-# Validate required field to prevent empty pif.prop
-if [ -z "$ID" ] || [ -z "$INCREMENTAL" ]; then
-	echo "! Failed to get pif.prop"
-	exit 1
-fi
+	# Validate required field to prevent empty pif.prop
+	if [ -z "$ID" ] || [ -z "$INCREMENTAL" ]; then
+		echo "! Failed to get pif.prop"
+		exit 1
+	fi
 
-if [ -z "$SECURITY_PATCH" ]; then
-	echo "! Failed to determine exact security patch level"
-	echo "- Assuming probable security patch level from Canary build info"
-	SECURITY_PATCH="${CANARY_ID}-05"
+	if [ -z "$SECURITY_PATCH" ]; then
+		echo "! Failed to determine exact security patch level"
+		echo "- Assuming probable security patch level from Canary build info"
+		SECURITY_PATCH="${CANARY_ID}-05"
+	fi
 fi
 
 # Add corresponding first API level

@@ -1,4 +1,4 @@
-import { useRef, useCallback, useEffect } from 'react'
+import { useRef, useCallback, useEffect, useState } from 'react'
 import RadioItem from '../RadioItem'
 import { setupDialogAnimation } from '../../hooks/useDialogAnimation'
 import { i18n } from '../../lib/I18n'
@@ -37,6 +37,12 @@ export default function FetchDialog({
   const t = (key: string, fallback?: string, ...args: (string | number)[]) => i18n.t(key, fallback, ...args)
   const localDialogRef = useRef<MdDialog | null>(null)
 
+  const [beta, setBeta] = useState(false)
+
+  useEffect(() => {
+    if (!beta && selectedDevice?.betaOnly) onDeviceSelect(null)
+  }, [beta, selectedDevice, onDeviceSelect])
+
   useEffect(() => {
     if (localDialogRef.current) setupDialogAnimation(localDialogRef.current)
   }, [])
@@ -57,13 +63,13 @@ export default function FetchDialog({
   }, [])
 
   const handleConfirmFetch = useCallback(async () => {
-    if (!selectedDevice || !updater) return
+    if (beta || !selectedDevice || !updater) return
     localDialogRef.current?.close()
     try {
       await updater.github(selectedDevice.product)
     } catch { /* handled in Update */ }
     Cli.killGms()
-  }, [selectedDevice, updater])
+  }, [beta, selectedDevice, updater])
 
   // Scroll selected device into view
   const scrollSelectedIntoView = useCallback(() => {
@@ -96,7 +102,7 @@ export default function FetchDialog({
   const handleAutopif = useCallback(async () => {
     if (!updater) return
     localDialogRef.current?.close()
-    await updater.autopif(selectedDevice?.model, selectedDevice?.product)
+    await updater.autopif(selectedDevice?.model, selectedDevice?.product, beta)
     if (pifConfig) {
       const boolMap: Record<string, boolean> = {}
       spoofConfig.forEach(item => {
@@ -104,7 +110,7 @@ export default function FetchDialog({
       })
       onConfigValuesChange(boolMap)
     }
-  }, [selectedDevice, updater, pifConfig, onConfigValuesChange])
+  }, [selectedDevice, updater, pifConfig, onConfigValuesChange, beta])
 
   return (
     <md-dialog
@@ -115,7 +121,21 @@ export default function FetchDialog({
       }}
       className="w-[calc(100%-32px)] max-w-200"
     >
-      <div slot="headline">{t('device_list_title', 'Select Device')}</div>
+      <div slot="headline">
+        {t('device_list_title', 'Select Device')}
+        <md-chip-set className="pt-2">
+          <md-filter-chip
+            label={t('device_list_beta', 'Beta')}
+            selected={beta}
+            disabled={!devices.length}
+            onClick={() => setBeta(!beta)}
+          >
+            <svg slot="icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+              <path d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z" />
+            </svg>
+          </md-filter-chip>
+        </md-chip-set>
+      </div>
       <form slot="content" method="dialog" id="device-list" className="flex flex-col gap-0.5">
         {/* Random option */}
         <RadioItem
@@ -124,12 +144,13 @@ export default function FetchDialog({
           value="random"
           label={t('device_list_random', 'Random')}
           onChange={() => {
-            if (devices.length > 0) {
+            const available = beta ? devices : devices.filter(d => !d.betaOnly)
+            if (available.length > 0) {
               let ri: number
               do {
-                ri = Math.floor(Math.random() * devices.length)
-              } while (devices[ri].product === selectedDevice?.product && devices.length > 1)
-              onDeviceSelect(devices[ri])
+                ri = Math.floor(Math.random() * available.length)
+              } while (available[ri].product === selectedDevice?.product && available.length > 1)
+              onDeviceSelect(available[ri])
             } else {
               onDeviceSelect(null)
             }
@@ -140,10 +161,11 @@ export default function FetchDialog({
         {devices.length > 0 ? (
           devices.map((device, index) => (
             <RadioItem
-              className="bg-surface-container-low"
+              className={`bg-surface-container-low ${!beta && device.betaOnly ? 'opacity-38 pointer-events-none' : ''}`}
               key={device.product}
               name="device"
               value={device.product}
+              disabled={!beta && device.betaOnly}
               checked={selectedDevice?.product === device.product}
               label={device.model}
               index={index}
@@ -176,7 +198,7 @@ export default function FetchDialog({
         <md-filled-button
           id="confirm-fetch"
           type="button"
-          disabled={!selectedDevice}
+          disabled={beta || !selectedDevice}
           onClick={handleConfirmFetch}
         >
           {t('device_list_button_github', 'GitHub')}

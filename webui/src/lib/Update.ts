@@ -2,7 +2,7 @@ import { Terminal } from './Terminal'
 import { PifConfig } from './PifConfig'
 import { Cli } from './Cli'
 import { File } from './File'
-import { MODDIR, GITHUB_CDN, GITHUB_RAW, GITHUB_MIRROR, AUTO_SECURITY_PATCH_FLAG } from '../constant'
+import { MODDIR, REPOSITORY, GITHUB_CDN, GITHUB_RAW, GITHUB_MIRROR, AUTO_SECURITY_PATCH_FLAG } from '../constant'
 import { fallbackFetch } from './fetch'
 import { i18n } from './I18n'
 import type { DeviceInfo } from '../types'
@@ -76,7 +76,7 @@ export class Update {
   /**
    * Run autopif.sh via spawn, re-read config on exit.
    */
-  async autopif(model?: string | null, product?: string | null): Promise<void> {
+  async autopif(model?: string | null, product?: string | null, beta = false): Promise<void> {
     this.#terminal.setShellRunning(true)
 
     const opts: Record<string, unknown> = {}
@@ -84,7 +84,7 @@ export class Update {
       opts.env = { MODEL: `"${model}"`, PRODUCT: `"${product}"` }
     }
 
-    const scriptOutput = Cli.runAutopifScript(opts)
+    const scriptOutput = Cli.runAutopifScript(opts, beta)
     scriptOutput.stdout.on('data', (data: string) => this.#terminal.output(data))
     scriptOutput.stderr.on('data', (data: string) => this.#terminal.output(data, true))
 
@@ -110,7 +110,7 @@ export class Update {
         `${GITHUB_CDN}@${filePath}`,
         `${GITHUB_RAW}/${filePath}`,
         `${GITHUB_MIRROR}/${filePath}`,
-      ], { cache: 'reload' })).json()
+      ].map(url => url.replace(REPOSITORY, 'privacyguy123/PlayIntegrityFix')), { cache: 'reload' })).json()
 
       if (!Array.isArray(devices)) throw new Error('Invalid device list format')
       return devices.filter((d): d is DeviceInfo => !!(d.model && d.product))

@@ -43,8 +43,8 @@ export class Cli {
     return exec(`sh ${MODDIR}/security_patch.sh`)
   }
 
-  static runAutopifScript(opts?: { env?: Record<string, string> }) {
-    return spawn('sh', [`${MODDIR}/autopif.sh`], opts)
+  static runAutopifScript(opts?: { env?: Record<string, string> }, beta = false) {
+    return spawn('sh', [`${MODDIR}/autopif.sh`, ...(beta ? ['--beta'] : [])], opts)
   }
 
   static runAutopifOta() {

@@ -27,6 +27,7 @@
     <string name="output_releasekey">ROM signed with releasekey, enabling spoofSignature might not be useful.</string>
     <!-- Device list dialog -->
     <string name="device_list_title">Select Device</string>
+    <string name="device_list_beta">Beta</string>
     <string name="device_list_random">Random</string>
     <string name="device_list_loading">Loading...</string>
     <string name="device_list_load_failed">Failed to load device list</string>

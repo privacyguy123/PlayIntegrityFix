@@ -7,6 +7,7 @@ export interface SpoofConfigItem {
 export interface DeviceInfo {
   model: string;
   product: string;
+  betaOnly?: boolean;
 }
 
 export interface PifPropMap {
